@@ -22,7 +22,9 @@
 //     when the close sits at least 25 bps under that high, at most one
 //     slice per 3 bars, at most 8 slices of 125 USDC open at once (so
 //     the book is at most fully invested, but only after eight separate
-//     dips — never one big bet).
+//     dips — never one big bet). A buy the harness rejects frees the
+//     cooldown at once, so the same dip can be retried on the next bar
+//     instead of waiting out 3 bars for an order that never filled.
 //   * REGIME FILTER: a slice only buys while the 120-bar return is >= 0
 //     (the close is not below where it was 120 bars ago). In a falling
 //     tape the ladder stops catching knives and waits in cash. This is
@@ -103,7 +105,14 @@ function settleFills(batch: Batch): void {
     const info = inflight.get(fill.client_id);
     inflight.delete(fill.client_id);
     if (info === undefined) continue;
-    if (fill.status !== 'filled') continue;
+    if (fill.status !== 'filled') {
+      // A rejected buy frees the cooldown at once: the dip is still
+      // there next bar, and waiting out the 3-bar cooldown for an order
+      // that never filled would waste it (the local grade rejects 2
+      // orders on max_slippage; both were buys that never opened).
+      if (info.kind === 'buy') lastBuySeq = -1_000_000;
+      continue;
+    }
     if (info.kind === 'buy') {
       lots.set(info.lotId, {
         qty: BigInt(fill.qty),
